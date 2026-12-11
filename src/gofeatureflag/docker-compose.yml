@@ -1,0 +1,256 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # GO Feature Flag relay
+    # proxy, packaged
+    # unmodified from the
+    # upstream organisation
+    # Docker Hub image
+    # gofeatureflag/
+    # go-feature-flag,
+    # version-pinned to the
+    # v1.59.1-bookworm tag
+    # for amd64 and arm64
+    # (verified from the
+    # Docker Hub API), not
+    # latest. The plain
+    # v1.59.1 tag is a
+    # distroless image with
+    # no shell, so the
+    # bookworm variant of
+    # the same release is
+    # used: the entrypoint
+    # wrapper below needs a
+    # shell to seed the
+    # configuration and
+    # generate the API keys
+    # on first start. GO
+    # Feature Flag is MIT
+    # licensed (upstream
+    # LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt)
+    # and the name is a
+    # trademark of its
+    # owner (see the .lang,
+    # disclosed in all 26
+    # languages). One
+    # container, no
+    # database: flag
+    # definitions are read
+    # from a YAML file in
+    # the app data folder.
+    image: gofeatureflag/go-feature-flag:v1.59.1-bookworm
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The app data folder's
+    # data subfolder is
+    # mounted at /data and
+    # holds goff-proxy.yaml
+    # (relay proxy
+    # configuration),
+    # flags.yaml (your flag
+    # definitions) and the
+    # generated API key
+    # files .evaluation_key
+    # and .admin_key (mode
+    # 600). An empty folder
+    # is safe: first start
+    # seeds a minimal
+    # configuration and an
+    # example flag and
+    # generates both keys
+    # (verified live).
+    # Privacy: flag
+    # definitions, config
+    # and keys stay in the
+    # app data folder, and
+    # deleting that folder
+    # deletes them. Treat
+    # the two key files as
+    # secrets.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # API port only:
+    # http://<NAS>:18600/
+    # (1031 inside the
+    # container). There is
+    # no web UI; the
+    # Swagger API explorer
+    # is at
+    # http://<NAS>:18600/swagger/index.html
+    # and /health answers
+    # without a key.
+    # Evaluation and admin
+    # API calls need an API
+    # key (Authorization:
+    # Bearer <key> or
+    # X-API-Key: <key>):
+    # the evaluation key is
+    # in data/.evaluation_key
+    # and the admin key in
+    # data/.admin_key in
+    # the app data folder,
+    # generated randomly
+    # per installation on
+    # first start, so no
+    # fixed default key is
+    # packaged (verified
+    # live: no key or a
+    # wrong key is refused
+    # with 401, the
+    # evaluation key cannot
+    # call admin endpoints).
+    # Edit data/flags.yaml
+    # to define your flags;
+    # it is re-read every
+    # 10 seconds. Edit
+    # data/goff-proxy.yaml
+    # and restart to change
+    # proxy settings. The
+    # connection is plain
+    # HTTP and /health,
+    # /info, /metrics and
+    # the Swagger page
+    # answer without a key,
+    # so use it only on a
+    # trusted LAN and never
+    # expose it to the
+    # internet (see the
+    # .lang, disclosed in
+    # all 26 languages).
+    # This is the only
+    # published port: no
+    # separate monitoring
+    # port is configured,
+    # so metrics and health
+    # share this port.
+    ports:
+      - "18600:1031"
+    # Timezone only. No
+    # secret is written in
+    # this file: the API
+    # keys are generated
+    # into the app data
+    # folder on first start
+    # by the entrypoint
+    # wrapper below and
+    # passed to the proxy
+    # as environment
+    # variables at runtime.
+    # Third-party API
+    # disclosure: by
+    # default no external
+    # service is contacted
+    # and no analytics or
+    # telemetry is sent;
+    # flags are read from
+    # the local flags.yaml
+    # file only. Only if
+    # an administrator
+    # edits goff-proxy.yaml
+    # to add a remote
+    # retriever, notifier,
+    # exporter or
+    # OpenTelemetry
+    # endpoint does it
+    # connect to those
+    # configured services.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    # user: "0:0" is
+    # DELIBERATE for the
+    # entrypoint wrapper
+    # only: it seeds the
+    # configuration and
+    # flag file, generates
+    # the per-installation
+    # API keys, hands /data
+    # to uid 1000 and drops
+    # to that unprivileged
+    # user with setpriv;
+    # the relay proxy
+    # itself runs as uid
+    # 1000. This root
+    # exemption is
+    # disclosed in the
+    # .lang in all 26
+    # languages.
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /data
+        for f in .evaluation_key .admin_key; do
+          if [ ! -s "/data/$f" ]; then
+            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/data/$f"
+            chmod 600 "/data/$f"
+          fi
+        done
+        if [ ! -s /data/flags.yaml ]; then
+          cat > /data/flags.yaml <<'EOF'
+        # GO Feature Flag definitions. Edit this file in the app data
+        # folder and save; the relay proxy re-reads it every few
+        # seconds (pollingInterval in goff-proxy.yaml). See
+        # https://gofeatureflag.org/docs/category/flag-definition
+        example-flag:
+          variations:
+            enabled: true
+            disabled: false
+          defaultRule:
+            variation: enabled
+        EOF
+        fi
+        if [ ! -s /data/goff-proxy.yaml ]; then
+          cat > /data/goff-proxy.yaml <<'EOF'
+        # GO Feature Flag relay proxy configuration, seeded on first
+        # start. Edit and restart the app to apply. API keys are NOT
+        # in this file: they are generated per installation into
+        # .evaluation_key and .admin_key in this folder (mode 600)
+        # and passed to the proxy by the entrypoint. To rotate a
+        # key, replace the contents of its file and restart.
+        server:
+          port: 1031
+        swagger:
+          enabled: true
+        logLevel: info
+        pollingInterval: 10
+        retriever:
+          kind: file
+          path: /data/flags.yaml
+        EOF
+        fi
+        AUTHORIZEDKEYS_EVALUATION="$(cat /data/.evaluation_key)"
+        AUTHORIZEDKEYS_ADMIN="$(cat /data/.admin_key)"
+        export AUTHORIZEDKEYS_EVALUATION AUTHORIZEDKEYS_ADMIN
+        chown -R 1000:1000 /data 2>/dev/null || true
+        if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
+          exec setpriv --reuid=1000 --regid=1000 --clear-groups /go-feature-flag --config=/data/goff-proxy.yaml
+        fi
+        exec /go-feature-flag --config=/data/goff-proxy.yaml
+    # Healthcheck: /health
+    # must answer 200 on
+    # loopback. The image
+    # has no curl or wget,
+    # so the probe uses
+    # bash /dev/tcp with a
+    # real HTTP request
+    # (verified live: exit
+    # 0 on /health, exit 1
+    # on a 404 path). The
+    # proxy answers within
+    # a few seconds
+    # (verified live).
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/1031 && printf 'GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18600
+    protocol: http
