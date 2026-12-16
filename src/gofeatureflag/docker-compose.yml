@@ -159,34 +159,26 @@ services:
     # configured services.
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-    # user: "0:0" is
-    # DELIBERATE for the
-    # entrypoint wrapper
-    # only: it seeds the
-    # configuration and
-    # flag file, generates
-    # the per-installation
-    # API keys, hands /data
-    # to uid 1000 and drops
-    # to that unprivileged
-    # user with setpriv;
-    # the relay proxy
-    # itself runs as uid
-    # 1000. This root
-    # exemption is
-    # disclosed in the
-    # .lang in all 26
-    # languages.
-    user: "0:0"
+    # Non-root (V1 rectification):
+    # the wrapper seeds the
+    # configuration and flag file
+    # and generates the
+    # per-installation API keys
+    # in /data (which the
+    # installer gives to uid
+    # 1000); the relay proxy
+    # itself runs as uid 1000,
+    # never as root.
+    user: "1000:1000"
     entrypoint:
       - /bin/sh
       - -c
       - |
         mkdir -p /data
         for f in .evaluation_key .admin_key; do
-          if [ ! -s "/data/$f" ]; then
-            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/data/$f"
-            chmod 600 "/data/$f"
+          if [ ! -s "/data/$$f" ]; then
+            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/data/$$f"
+            chmod 600 "/data/$$f"
           fi
         done
         if [ ! -s /data/flags.yaml ]; then
@@ -225,7 +217,6 @@ services:
         AUTHORIZEDKEYS_EVALUATION="$(cat /data/.evaluation_key)"
         AUTHORIZEDKEYS_ADMIN="$(cat /data/.admin_key)"
         export AUTHORIZEDKEYS_EVALUATION AUTHORIZEDKEYS_ADMIN
-        chown -R 1000:1000 /data 2>/dev/null || true
         if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
           exec setpriv --reuid=1000 --regid=1000 --clear-groups /go-feature-flag --config=/data/goff-proxy.yaml
         fi
