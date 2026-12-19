@@ -3,7 +3,7 @@
 import gzip, hashlib, io, json, re, tarfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
-KEY = 'gofeatureflag'; APP_ID = 'gofeatureflag-fe2131art'; VERSION = '1.59.1-1'
+KEY = 'gofeatureflag'; APP_ID = 'gofeatureflag-fe2131art'; VERSION = '1.59.1-2'
 HOST_PORT = 18600; PUBLISHER = 'fe2131-art'
 HELP_URL = 'https://gofeatureflag.org/docs/relay-proxy/install_relay_proxy'; OFFICIAL_URL = 'https://github.com/thomaspoignant/go-feature-flag'
 CATEGORY = 'Utilities'
