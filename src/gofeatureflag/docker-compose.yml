@@ -61,7 +61,15 @@ services:
     # configuration and an
     # example flag and
     # generates both keys
-    # (verified live).
+    # (verified live) when the
+    # folder is writable. If it
+    # is not writable, the
+    # entrypoint falls back to
+    # a container-local directory
+    # and still starts the relay,
+    # importing readable files
+    # from this folder (see the
+    # entrypoint).
     # Privacy: flag
     # definitions, config
     # and keys stay in the
@@ -164,25 +172,79 @@ services:
     # configuration and flag file
     # and generates the
     # per-installation API keys
-    # in /data (which the
-    # installer gives to uid
-    # 1000); the relay proxy
-    # itself runs as uid 1000,
-    # never as root.
+    # in /data when it is writable
+    # (D18 fix in 1.59.1-2: if /data
+    # is not writable, e.g. a
+    # root-owned folder left over
+    # from the root-based version,
+    # the wrapper falls back to
+    # /tmp/goff inside the container
+    # so the relay still starts,
+    # importing readable files from
+    # /data); the relay proxy itself
+    # runs as uid 1000, never as root.
     user: "1000:1000"
+    # The entrypoint seeds the
+    # configuration and keys and
+    # starts the relay as uid 1000.
+    # It uses /data when writable;
+    # otherwise it falls back to
+    # /tmp/goff inside the container
+    # (D18 fix in 1.59.1-2: a
+    # root-owned /data left over
+    # from the root-based version
+    # no longer stops startup).
     entrypoint:
       - /bin/sh
       - -c
       - |
         mkdir -p /data
+        # Choose the live directory. /data is used when the container user
+        # can write there (the normal case: flags and keys persist in the app
+        # data folder and edits to data/flags.yaml are re-read live). When
+        # /data is not writable (for example a root-owned folder left over
+        # from the previous root-based version), fall back to a
+        # container-local directory so the relay still starts instead of
+        # crashing in a restart loop. In fallback mode the relay imports
+        # readable files from /data at startup, but new keys and flags live
+        # inside the container and are lost if the container is recreated.
+        LIVE=/data
+        if touch /data/.goff-wtest 2>/dev/null; then
+          rm -f /data/.goff-wtest
+        else
+          LIVE=/tmp/goff
+          mkdir -p /tmp/goff
+        fi
+        # API keys: reuse the data-folder copy when it is readable (keeps keys
+        # stable across upgrades); otherwise generate a fresh random key into
+        # LIVE. A key file that exists but cannot be read is replaced.
         for f in .evaluation_key .admin_key; do
-          if [ ! -s "/data/$$f" ]; then
-            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/data/$$f"
-            chmod 600 "/data/$$f"
+          if [ "$$LIVE" != /data ] && [ -s "/data/$$f" ] && [ -r "/data/$$f" ]; then
+            cp "/data/$$f" "$$LIVE/$$f"
+            chmod 600 "$$LIVE/$$f"
+          elif [ -e "$$LIVE/$$f" ] && [ ! -r "$$LIVE/$$f" ]; then
+            rm -f "$$LIVE/$$f"
+            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$LIVE/$$f"
+            chmod 600 "$$LIVE/$$f"
+          elif [ ! -s "$$LIVE/$$f" ]; then
+            rm -f "$$LIVE/$$f" 2>/dev/null
+            head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$LIVE/$$f"
+            chmod 600 "$$LIVE/$$f"
           fi
         done
-        if [ ! -s /data/flags.yaml ]; then
-          cat > /data/flags.yaml <<'EOF'
+        # Flag definitions: reuse the data-folder copy when readable, so flags
+        # defined there survive even in fallback mode; otherwise seed the
+        # example flag into LIVE. An unreadable file is replaced when LIVE is
+        # writable; an empty file is kept as-is (the relay starts fine with
+        # zero flags).
+        if [ "$$LIVE" != /data ] && [ -e /data/flags.yaml ] && [ -r /data/flags.yaml ]; then
+          cp /data/flags.yaml "$$LIVE/flags.yaml"
+        fi
+        if [ -e "$$LIVE/flags.yaml" ] && [ ! -r "$$LIVE/flags.yaml" ]; then
+          rm -f "$$LIVE/flags.yaml"
+        fi
+        if [ ! -e "$$LIVE/flags.yaml" ]; then
+          cat > "$$LIVE/flags.yaml" <<'EOF'
         # GO Feature Flag definitions. Edit this file in the app data
         # folder and save; the relay proxy re-reads it every few
         # seconds (pollingInterval in goff-proxy.yaml). See
@@ -195,14 +257,28 @@ services:
             variation: enabled
         EOF
         fi
-        if [ ! -s /data/goff-proxy.yaml ]; then
-          cat > /data/goff-proxy.yaml <<'EOF'
+        # Relay proxy configuration. In the normal case the data-folder config
+        # is used as-is (missing/unreadable files are re-seeded). In fallback
+        # mode a fresh config is always generated for LIVE, so startup never
+        # depends on a possibly unreadable custom config in a root-owned
+        # folder; a custom goff-proxy.yaml in /data is honoured only when
+        # /data is writable.
+        if [ "$$LIVE" = /data ]; then
+          if [ -e /data/goff-proxy.yaml ] && [ ! -r /data/goff-proxy.yaml ]; then
+            rm -f /data/goff-proxy.yaml
+          fi
+          CONFIG=/data/goff-proxy.yaml
+        else
+          CONFIG=/tmp/goff/goff-proxy.yaml
+        fi
+        if [ ! -e "$$CONFIG" ]; then
+          cat > "$$CONFIG" <<EOF
         # GO Feature Flag relay proxy configuration, seeded on first
         # start. Edit and restart the app to apply. API keys are NOT
         # in this file: they are generated per installation into
-        # .evaluation_key and .admin_key in this folder (mode 600)
-        # and passed to the proxy by the entrypoint. To rotate a
-        # key, replace the contents of its file and restart.
+        # .evaluation_key and .admin_key (mode 600) and passed to the
+        # proxy by the entrypoint. To rotate a key, replace the contents
+        # of its file and restart.
         server:
           port: 1031
         swagger:
@@ -211,16 +287,16 @@ services:
         pollingInterval: 10
         retriever:
           kind: file
-          path: /data/flags.yaml
+          path: $$LIVE/flags.yaml
         EOF
         fi
-        AUTHORIZEDKEYS_EVALUATION="$(cat /data/.evaluation_key)"
-        AUTHORIZEDKEYS_ADMIN="$(cat /data/.admin_key)"
+        AUTHORIZEDKEYS_EVALUATION="$$(cat "$$LIVE/.evaluation_key")"
+        AUTHORIZEDKEYS_ADMIN="$$(cat "$$LIVE/.admin_key")"
         export AUTHORIZEDKEYS_EVALUATION AUTHORIZEDKEYS_ADMIN
         if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
-          exec setpriv --reuid=1000 --regid=1000 --clear-groups /go-feature-flag --config=/data/goff-proxy.yaml
+          exec setpriv --reuid=1000 --regid=1000 --clear-groups /go-feature-flag --config="$$CONFIG"
         fi
-        exec /go-feature-flag --config=/data/goff-proxy.yaml
+        exec /go-feature-flag --config="$$CONFIG"
     # Healthcheck: /health
     # must answer 200 on
     # loopback. The image
