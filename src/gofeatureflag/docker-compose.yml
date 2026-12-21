@@ -215,6 +215,12 @@ services:
           LIVE=/tmp/goff
           mkdir -p /tmp/goff
         fi
+        # 1.59.1-3: log the live-directory decision so the review
+        # install log shows which directory the relay uses. The
+        # -2 review recorded D18 without any install observation,
+        # so the fix could not be verified from the log; this
+        # line makes it observable. No keys are ever logged.
+        echo "gofeatureflag: live directory is $$LIVE"
         # API keys: reuse the data-folder copy when it is readable (keeps keys
         # stable across upgrades); otherwise generate a fresh random key into
         # LIVE. A key file that exists but cannot be read is replaced.
@@ -293,6 +299,7 @@ services:
         AUTHORIZEDKEYS_EVALUATION="$$(cat "$$LIVE/.evaluation_key")"
         AUTHORIZEDKEYS_ADMIN="$$(cat "$$LIVE/.admin_key")"
         export AUTHORIZEDKEYS_EVALUATION AUTHORIZEDKEYS_ADMIN
+        echo "gofeatureflag: starting relay with config $$CONFIG"
         if setpriv --reuid=1000 --regid=1000 --clear-groups true 2>/dev/null; then
           exec setpriv --reuid=1000 --regid=1000 --clear-groups /go-feature-flag --config="$$CONFIG"
         fi
