@@ -1,6 +1,6 @@
 # gofeatureflag for TOS 7 (TerraMaster App Center package)
 
-A TOS 7 Docker application package for gofeatureflag 1.59.1-2,
+A TOS 7 Docker application package for gofeatureflag 1.59.1-3,
 packaged unmodified from the official upstream Docker image.
 Official site: https://github.com/thomaspoignant/go-feature-flag
 Help / documentation: https://gofeatureflag.org/docs/relay-proxy/install_relay_proxy
